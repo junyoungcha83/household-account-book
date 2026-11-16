@@ -263,6 +263,27 @@ function looksLikeMerchant(s) {
 // 한국 금융 SMS/RCS 본문 → type(expense/income) 자동 판단 + 필드 추출
 // 카드 결제 (expense) · 은행 입금 (income) 모두 처리
 // 반환: { type, amount, merchant|source, date } 또는 null (금액 못 찾으면)
+// 베네피아 포인트 사용/사용취소 알림 → 지출 1건. 기록 금액은 실제로 빠져나간 '사용포인트'(없으면 결제대상-할인).
+function parseBenepia(text) {
+  if (!/베네피아/.test(text) || !/포인트\s*사용/.test(text)) return null;
+  const num = (re) => { const m = text.match(re); return m ? parseInt(m[1].replace(/,/g, ''), 10) : null; };
+  const used = num(/사용\s*포인트\s*[:：]?\s*([\d,]+)\s*P/i);
+  const target = num(/결제\s*대상\s*금액\s*[:：]?\s*([\d,]+)\s*P/i);
+  const disc = num(/할인\s*금액\s*[:：]?\s*([\d,]+)\s*P/i) || 0;
+  const amount = used || (target ? target - disc : null);
+  if (!amount || amount <= 0) return null;
+  let date = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), time = '';
+  const dt = text.match(/사용\s*일시\s*[:：]?\s*(\d{4})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})\s*일?\s*(\d{1,2}):(\d{2})?/);
+  if (dt) {
+    date = `${dt[1]}-${dt[2].padStart(2, '0')}-${dt[3].padStart(2, '0')}`;
+    if (dt[5] != null) time = `${dt[4].padStart(2, '0')}:${dt[5]}`;
+  }
+  const mm = text.match(/사용처\s*[:：]?\s*([^\n■]+)/);
+  let merchant = mm ? mm[1].trim().replace(/\s*(?:매장\s*결제|온라인\s*결제)\s*$/, '').trim() : '베네피아';
+  merchant = merchant.slice(0, 80) || '베네피아';
+  return { type: 'expense', amount, merchant, date, time, card: '베네피아' };
+}
+
 function parseFinanceSms(body) {
   if (!body || typeof body !== 'string') return null;
   const text = body.replace(/ /g, ' ');
@@ -270,6 +291,12 @@ function parseFinanceSms(body) {
   // 카드 대금 자동이체(월 청구) 알림 — 예: "05월 결제금액 101,340원 05/26출금완료".
   // 개별 카드결제와 중복(이중 계산)되므로 가계부에 기록하지 않는다.
   if (/(?:월\s*)?결제\s*금액[\s\S]{0,40}출금\s*완료/.test(text)) return null;
+
+  // 베네피아(복지몰) 카카오 알림톡 — 포인트 결제. 금액 단위가 '원'이 아니라 'P' 라 일반 파서로는 못 읽는다.
+  // 예) [베네피아 포인트 사용] … ■ 결제대상금액 : 22,220P ■ 할인금액 : 230P ■ 사용포인트 : 21,990P
+  //     ■ 사용일시 : 2026년 11월 16일 18:54 ■ 사용처 : GS THE FRESH 매장결제 ■ 잔여포인트 : 4,637,939P
+  const bene = parseBenepia(text);
+  if (bene) return bene;
 
   // 금액 추출용 텍스트 — 단건 결제가 아닌 누적·할인·예정·실적 등 부가 금액 라인 제거.
   // 표 형식 SMS(하나카드 등)의 들쭉날쭉한 공백(스페이스·탭·NBSP)을 \s 가 모두 흡수하도록.
@@ -922,6 +949,11 @@ export default {
           (e.merchant || '') === (parsed.merchant || '') &&
           (parsed.card ? (e.card || '') === parsed.card : true) &&
           within1d(e.date || ''));
+        if (dup && parsed.card === '베네피아' && (dup.time || '') === (parsed.time || '')) {
+          return finish(
+            { result: 'dup_ignored', source: ingest_source, detail: `같은 베네피아 알림 재수신 — 무시(${dup.merchant} ${parsed.amount.toLocaleString()}원)`, preview: smsText },
+            { ok: true, skipped: 'duplicate' }, 200);
+        }
         if (dup) {
           if (dup.source === 'card-summary') {
             // 요약 누적차분으로 먼저 복구된 동일거래에 상세 알림이 뒤늦게 도착 → 취소 아님.
