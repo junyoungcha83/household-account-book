@@ -1216,7 +1216,7 @@ function planBudget() {
 }
 
 // ── 5%차감 — 보고 있는 달 예산에서, 최근 3개월(그 달 제외) 지출 합계 상위 5개 항목의 예산을 5%씩 줄인다 ──
-// '전체'는 순위·차감에서 제외(그대로 둠). 예산이 0인 항목은 줄일 게 없으니 순위에서 뺀다. 100원 단위 반올림.
+// '전체'는 순위에서 제외하고, 항목에서 줄어든 합계만큼 함께 줄인다(전체가 비어 있으면 항목 합계로 채움). 예산이 0인 항목은 순위에서 뺀다. 100원 단위 반올림.
 // 누를 때마다 그때 금액에서 다시 5%씩 줄어든다. 취소된 거래는 지출에서 제외(byCategoryOfMonth).
 function cutTopBudgets() {
   if (!ensureEditable()) return;
@@ -1234,13 +1234,15 @@ function cutTopBudgets() {
   const changes = top.map(c => ({ c, from: by[c], to: Math.round(by[c] * 0.95 / 100) * 100 }));
   const saved = changes.reduce((s, x) => s + (x.from - x.to), 0);
   const lines = changes.map((x, i) => `${i + 1}. ${x.c}: ${fmtWon(x.from)} → ${fmtWon(x.to)}`).join('\n');
-  if (!confirm(`${mk} 예산에서 최근 3개월(${months[2]}~${months[0]}) 지출 상위 ${changes.length}개 항목을 5%씩 줄일까요?\n\n${lines}\n\n줄어드는 합계 ${fmtWon(saved)} · '전체' 예산은 그대로 둡니다.`)) return;
+  const oldTotal = (bud && bud.total) || 0;
   for (const x of changes) by[x.c] = x.to;
-  state.budgets[mk] = { total: (bud && bud.total) || 0, by_category: by };
+  const newTotal = oldTotal > 0 ? Math.max(0, oldTotal - saved) : state.categories.reduce((s, c) => s + (by[c] || 0), 0);
+  if (!confirm(`${mk} 예산에서 최근 3개월(${months[2]}~${months[0]}) 지출 상위 ${changes.length}개 항목을 5%씩 줄일까요?\n\n${lines}\n\n줄어드는 합계 ${fmtWon(saved)}\n전체: ${fmtWon(oldTotal)} → ${fmtWon(newTotal)}`)) { for (const x of changes) by[x.c] = x.from; return; }
+  state.budgets[mk] = { total: newTotal, by_category: by };
   saveLocal();
   render();
   const msg = document.getElementById('budgetPlanMsg');
-  if (msg) msg.textContent = `${mk} 예산 5%차감 — ${changes.map(x => x.c).join('·')} (합계 ${fmtWon(saved)} 줄임, '전체'는 그대로). 다시 누르면 5%씩 더 줄어듭니다.`;
+  if (msg) msg.textContent = `${mk} 예산 5%차감 — ${changes.map(x => x.c).join('·')} (합계 ${fmtWon(saved)} 줄임, 전체 ${fmtWon(oldTotal)} → ${fmtWon(newTotal)}). 다시 누르면 5%씩 더 줄어듭니다.`;
 }
 
 function ensureEditable() {
