@@ -804,3 +804,5 @@ body.read-only .fab-refresh { display: flex; }   /* 읽기 전용에서도 노�
 }
 
 .budget-plan-msg { font-size: .82rem; margin: 6px 0 10px; line-height: 1.5; }
+
+.budget-plan-btns { display: flex; gap: 8px; flex-wrap: wrap; }

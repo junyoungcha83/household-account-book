@@ -1215,6 +1215,34 @@ function planBudget() {
   if (msg) msg.textContent = `${cur} 예산을 책정했습니다 — 합계 ${fmtWon(total)} (기준: ${months[2]}~${months[0]} 평균). 아래에서 칸별로 고칠 수 있습니다.`;
 }
 
+// ── 5%차감 — 보고 있는 달 예산에서, 최근 3개월(그 달 제외) 지출 합계 상위 5개 항목의 예산을 5%씩 줄인다 ──
+// '전체'는 순위·차감에서 제외(그대로 둠). 예산이 0인 항목은 줄일 게 없으니 순위에서 뺀다. 100원 단위 반올림.
+// 누를 때마다 그때 금액에서 다시 5%씩 줄어든다. 취소된 거래는 지출에서 제외(byCategoryOfMonth).
+function cutTopBudgets() {
+  if (!ensureEditable()) return;
+  const mk = viewMonth;
+  const bud = state.budgets[mk];
+  const by = (bud && bud.by_category) || {};
+  const months = [1, 2, 3].map(i => shiftMonth(mk, -i));
+  const spent = {};
+  for (const m of months) { const b = byCategoryOfMonth(m); for (const c in b) spent[c] = (spent[c] || 0) + b[c]; }
+  const top = state.categories
+    .filter(c => (by[c] || 0) > 0 && (spent[c] || 0) > 0)
+    .sort((a, b) => spent[b] - spent[a])
+    .slice(0, 5);
+  if (!top.length) { alert(`${mk} 예산이 설정된 항목 중 최근 3개월 지출이 있는 항목이 없습니다.\n먼저 예산을 입력하거나 '예산안 책정'을 눌러 주세요.`); return; }
+  const changes = top.map(c => ({ c, from: by[c], to: Math.round(by[c] * 0.95 / 100) * 100 }));
+  const saved = changes.reduce((s, x) => s + (x.from - x.to), 0);
+  const lines = changes.map((x, i) => `${i + 1}. ${x.c}: ${fmtWon(x.from)} → ${fmtWon(x.to)}`).join('\n');
+  if (!confirm(`${mk} 예산에서 최근 3개월(${months[2]}~${months[0]}) 지출 상위 ${changes.length}개 항목을 5%씩 줄일까요?\n\n${lines}\n\n줄어드는 합계 ${fmtWon(saved)} · '전체' 예산은 그대로 둡니다.`)) return;
+  for (const x of changes) by[x.c] = x.to;
+  state.budgets[mk] = { total: (bud && bud.total) || 0, by_category: by };
+  saveLocal();
+  render();
+  const msg = document.getElementById('budgetPlanMsg');
+  if (msg) msg.textContent = `${mk} 예산 5%차감 — ${changes.map(x => x.c).join('·')} (합계 ${fmtWon(saved)} 줄임, '전체'는 그대로). 다시 누르면 5%씩 더 줄어듭니다.`;
+}
+
 function ensureEditable() {
   if (!getEditToken()) { alert('편집 비밀번호를 먼저 입력하세요 (헤더 🔒).'); return false; }
   return true;
@@ -1274,6 +1302,7 @@ function escapeAttr(s) { return escapeHtml(s); }
   document.getElementById('btnTokenEdit').onclick = promptEditToken;
   document.getElementById('btnCatAdd').onclick    = addCategory;
   document.getElementById('btnBudgetPlan').onclick = planBudget;
+  document.getElementById('btnBudgetCut').onclick = cutTopBudgets;
 
   // 입력 모달 type 토글
   document.querySelectorAll('.type-toggle .tt-btn').forEach(b => {
